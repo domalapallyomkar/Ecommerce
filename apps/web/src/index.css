@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --kaimo-primary: #4f46e5;
+  --kaimo-primary-hover: #4338ca;
+  --kaimo-dark: #1e1b4b;
+  --kaimo-soft: #eef2ff;
+}
+
+@layer base {
+  body {
+    background-attachment: fixed;
+  }
+}

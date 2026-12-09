@@ -1,0 +1,1068 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enterprise Enums (PostgreSQL-compatible)
+// ============================================================================
+
+enum UserRole {
+  ADMIN
+  VENDOR
+  STAFF
+  SUPPORT
+  DELIVERY_PARTNER
+  CUSTOMER
+}
+
+enum BusinessType {
+  ECOMMERCE
+  FOOD
+  GROCERY
+}
+
+enum ProductApprovalStatus {
+  PENDING
+  APPROVED
+  HIDDEN
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  ESCALATED
+  CLOSED
+}
+
+enum SubstitutionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum VehicleType {
+  BICYCLE
+  SCOOTER
+  MOTORCYCLE
+  CAR
+  VAN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+enum AuthProvider {
+  LOCAL_EMAIL
+  LOCAL_PHONE
+  GOOGLE
+  APPLE
+  ADMIN_PROVISIONED
+}
+
+enum AuditOutcome {
+  SUCCESS
+  FAILURE
+  DENIED
+}
+
+enum FulfillmentType {
+  DELIVERY
+  PICKUP
+  COURIER
+}
+
+enum CourierShipmentStatus {
+  LABEL_CREATED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  EXCEPTION
+}
+
+enum VendorDeliveryMode {
+  PLATFORM_FLEET
+  VENDOR_SELF
+  BOTH
+  PICKUP_ONLY
+}
+
+enum SettlementStatus {
+  PENDING
+  PAID
+}
+
+enum KycStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+  PAY_AT_PICKUP
+  CORPORATE_INVOICE
+  WALLET
+  UPI
+  CARD
+  NET_BANKING
+}
+
+enum VerificationChannel {
+  EMAIL
+  SMS_OTP
+}
+
+enum PaymentGateway {
+  OFFLINE
+  UPI_INTENT
+  RAZORPAY
+  STRIPE
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum ReturnReason {
+  DAMAGED_ITEM
+  WRONG_ITEM
+  QUALITY_ISSUE
+  MISSING_ITEM
+  OTHER
+}
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  REFUNDED
+}
+
+enum DiscountType {
+  PERCENT
+  FLAT_CENTS
+}
+
+enum OrderStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum VendorOrderStatus {
+  PENDING
+  CONFIRMED
+  PACKING
+  READY
+  DELIVERED
+  CANCELLED
+}
+
+// ============================================================================
+// Identity, RBAC & Enterprise Audit Trail
+// ============================================================================
+
+model User {
+  id                 String       @id @default(uuid())
+  email              String?      @unique
+  phone              String?      @unique
+  authProvider       AuthProvider @default(LOCAL_EMAIL)
+  externalId         String?
+  fullName           String
+  passwordHash       String
+  role               UserRole     @default(CUSTOMER)
+  status             UserStatus   @default(ACTIVE)
+  mustChangePassword Boolean      @default(true)
+  emailVerified      Boolean      @default(false)
+  phoneVerified      Boolean      @default(false)
+  walletBalanceCents Int          @default(0)
+  referralCode       String?      @unique
+  referredById       String?
+  department         String?
+  version            Int          @default(1)
+  createdById        String?
+  createdByIp        String?
+  updatedById        String?
+  updatedByIp        String?
+  deletedById        String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  deletedAt          DateTime?
+
+  createdBy     User?         @relation("UserProvisioning", fields: [createdById], references: [id], onDelete: SetNull)
+  createdUsers  User[]        @relation("UserProvisioning")
+  ownedStores     VendorStore[]           @relation("StoreOwner")
+  orders          Order[]                 @relation("CustomerOrders")
+  deliveries      Order[]                 @relation("DeliveryPartnerOrders")
+  deliveryProfile DeliveryPartnerProfile?
+  reviews         Review[]                @relation("CustomerReviews")
+  wishlistItems   WishlistItem[]
+  returnRequests  ReturnRequest[]         @relation("CustomerReturns")
+  deliveryPayouts DeliveryPayout[]        @relation("PartnerPayouts")
+  addresses       CustomerAddress[]
+  walletLedger    WalletTransaction[]
+  notifications   Notification[]
+  tickets         SupportTicket[]         @relation("TicketCreator")
+  verifications   VerificationToken[]
+  auditLogs       AuditLog[]              @relation("AuditActor")
+
+  @@index([role, status])
+  @@index([authProvider])
+  @@index([createdById])
+  @@index([updatedById])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model AuditLog {
+  id                 String       @id @default(uuid())
+  correlationId      String?
+  actorId            String?
+  actorEmailSnapshot String?
+  actorRoleSnapshot  String?
+  action             String
+  outcome            AuditOutcome @default(SUCCESS)
+  targetType         String
+  targetId           String?
+  previousValues     String?
+  newValues          String?
+  metadata           String?
+  ipAddress          String?
+  userAgent          String?
+  createdAt          DateTime     @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([correlationId])
+  @@index([actorId])
+  @@index([targetType, targetId])
+  @@index([action, outcome])
+  @@index([ipAddress])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// Marketplace Catalog & Delivery Zones
+// ============================================================================
+
+model VendorStore {
+  id               String             @id @default(uuid())
+  name             String
+  slug             String             @unique
+  vendorCategory   String             @default("General Market")
+  businessType     BusinessType       @default(GROCERY)
+  openingHours     String             @default("07:00-22:00")
+  prepTimeMinutes  Int                @default(30)
+  deliveryMode      VendorDeliveryMode @default(BOTH)
+  deliveryRadiusKm  Float              @default(10)
+  commissionRateBps Int                @default(1000)
+  monthlyFeeCents   Int                @default(4900)
+  latitude          Float?
+  longitude        Float?
+  description      String?
+  stallNumber      String?
+  contactPhone     String?
+  legalName        String?
+  gstin            String?
+  panNumber        String?
+  fssaiNumber      String?
+  bankAccountLast4 String?
+  ifscCode         String?
+  kycStatus        KycStatus          @default(PENDING)
+  kycNotes         String?
+  kycVerifiedAt    DateTime?
+  kycVerifiedById  String?
+  ownerId          String
+  isActive       Boolean   @default(true)
+  version        Int       @default(1)
+  createdById    String?
+  createdByIp    String?
+  updatedById    String?
+  updatedByIp    String?
+  deletedById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  owner        User          @relation("StoreOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  products       Product[]
+  vendorOrders   VendorOrder[]
+  reviews        Review[]
+  returnRequests ReturnRequest[]
+  invoices       VendorInvoice[]
+  deliverySlots  DeliverySlot[]
+
+  @@index([ownerId])
+  @@index([vendorCategory])
+  @@index([isActive, deletedAt])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("vendor_stores")
+}
+
+model Category {
+  id              String       @id @default(uuid())
+  name            String       @unique
+  slug            String       @unique
+  parentId        String?
+  businessType    BusinessType @default(GROCERY)
+  attributeSchema String?
+  description     String?
+  sortOrder       Int          @default(0)
+  version         Int          @default(1)
+  createdById     String?
+  createdByIp     String?
+  updatedById     String?
+  updatedByIp     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@index([sortOrder])
+  @@map("categories")
+}
+
+model Product {
+  id                String    @id @default(uuid())
+  storeId           String
+  categoryId        String
+  sku               String                @unique
+  name              String
+  description       String?
+  businessType      BusinessType          @default(GROCERY)
+  approvalStatus    ProductApprovalStatus @default(APPROVED)
+  mrpCents          Int?
+  priceCents        Int
+  attributesJson    String?
+  addonsJson        String?
+  unit              String                @default("unit")
+  trackInventory    Boolean   @default(true)
+  stockQty          Int       @default(0)
+  lowStockThreshold Int       @default(5)
+  maxOrderQty       Int?
+  hsnCode           String?
+  taxRateBps        Int       @default(500)
+  originCountry     String    @default("India")
+  bestBeforeDate    DateTime?
+  imageUrl          String?
+  isActive          Boolean   @default(true)
+  version           Int       @default(1)
+  createdById       String?
+  createdByIp       String?
+  updatedById       String?
+  updatedByIp       String?
+  deletedById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  store         VendorStore    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  category      Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems    OrderItem[]
+  reviews       Review[]
+  wishlistItems WishlistItem[]
+  batches       ProductBatch[]
+  stockLogs     StockMovement[]
+
+  @@index([storeId, isActive])
+  @@index([categoryId])
+  @@index([stockQty])
+  @@index([deletedAt])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("products")
+}
+
+model DeliveryZone {
+  id              String   @id @default(uuid())
+  name            String   @unique
+  postalCodes     String
+  feeCents        Int      @default(0)
+  pickupAvailable Boolean  @default(true)
+  isActive        Boolean  @default(true)
+  version         Int      @default(1)
+  createdById     String?
+  createdByIp     String?
+  updatedById     String?
+  updatedByIp     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  orders Order[]
+
+  @@index([isActive])
+  @@map("delivery_zones")
+}
+
+// ============================================================================
+// Multi-Vendor Orders & Immutable Line Snapshots
+// ============================================================================
+
+model Order {
+  id               String          @id @default(uuid())
+  orderNumber      String          @unique
+  customerId       String
+  zoneId           String?
+  zoneNameSnapshot String?
+  fulfillmentType  FulfillmentType @default(DELIVERY)
+  paymentMethod    PaymentMethod   @default(CASH_ON_DELIVERY)
+  slotId           String?
+  scheduledFor     DateTime?
+  subtotalCents    Int
+  discountCents    Int             @default(0)
+  taxCents         Int             @default(0)
+  couponCode       String?
+  invoiceNumber    String?         @unique
+  deliveryFeeCents Int             @default(0)
+  totalCents       Int
+  status           OrderStatus     @default(PENDING)
+  deliveryAddress       String?
+  customerLat           Float?
+  customerLng           Float?
+  notes                 String?
+  deliveryPartnerId     String?
+  assignedAt            DateTime?
+  deliveryOtpCode       String?
+  deliveryOtpHash       String?
+  deliveryOtpAttempts   Int             @default(0)
+  deliveryOtpVerifiedAt DateTime?
+  version               Int             @default(1)
+  createdById           String?
+  createdByIp           String?
+  updatedById           String?
+  updatedByIp           String?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  customer        User                 @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+  deliveryPartner User?                @relation("DeliveryPartnerOrders", fields: [deliveryPartnerId], references: [id], onDelete: SetNull)
+  zone            DeliveryZone?        @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  slot            DeliverySlot?        @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  vendorOrders    VendorOrder[]
+  payments        PaymentTransaction[]
+  returnRequests  ReturnRequest[]
+  courierShipment CourierShipment?
+  statusHistory   OrderStatusHistory[]
+  substitutions   SubstitutionRequest[]
+  tickets         SupportTicket[]
+
+  @@index([customerId, createdAt])
+  @@index([deliveryPartnerId, status])
+  @@index([status])
+  @@index([zoneId])
+  @@map("orders")
+}
+
+model DeliveryPartnerProfile {
+  id                     String      @id @default(uuid())
+  userId                 String      @unique
+  vehicleType            VehicleType @default(SCOOTER)
+  vehicleNumber          String
+  licenseNumber          String?
+  monthlyBaseSalaryCents Int         @default(40000)
+  perDeliveryFeeCents    Int         @default(300)
+  isAvailable            Boolean     @default(true)
+  isVerified    Boolean     @default(false)
+  version       Int         @default(1)
+  createdById   String?
+  createdByIp   String?
+  updatedById   String?
+  updatedByIp   String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([isAvailable, isVerified])
+  @@map("delivery_partner_profiles")
+}
+
+model VendorOrder {
+  id            String            @id @default(uuid())
+  orderId       String
+  storeId       String
+  status           VendorOrderStatus @default(PENDING)
+  subtotalCents    Int
+  taxCents         Int               @default(0)
+  platformFeeCents Int               @default(0)
+  tcsCents         Int               @default(0)
+  tdsCents         Int               @default(0)
+  vendorNetCents   Int               @default(0)
+  version          Int               @default(1)
+  createdById   String?
+  createdByIp   String?
+  updatedById   String?
+  updatedByIp   String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  order         Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  store         VendorStore     @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  items         OrderItem[]
+  returnRequest ReturnRequest?
+
+  @@unique([orderId, storeId])
+  @@index([storeId, status])
+  @@index([orderId])
+  @@map("vendor_orders")
+}
+
+model OrderItem {
+  id                  String   @id @default(uuid())
+  vendorOrderId       String
+  productId           String
+  skuSnapshot         String
+  hsnSnapshot         String?
+  productNameSnapshot String
+  unitSnapshot        String
+  unitPriceCents      Int
+  quantity            Int
+  taxRateBps          Int      @default(0)
+  taxCents            Int      @default(0)
+  lineTotalCents      Int
+  createdById         String?
+  createdByIp         String?
+  createdAt           DateTime @default(now())
+
+  vendorOrder VendorOrder @relation(fields: [vendorOrderId], references: [id], onDelete: Cascade)
+  product     Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([vendorOrderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+// ============================================================================
+// Customer Feedback & Ratings
+// ============================================================================
+
+model Review {
+  id          String   @id @default(uuid())
+  productId   String
+  storeId     String
+  customerId  String
+  rating      Int
+  comment     String?
+  vendorReply String?
+  repliedAt   DateTime?
+  version     Int       @default(1)
+  createdById String?
+  createdByIp String?
+  updatedById String?
+  updatedByIp String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  product  Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  store    VendorStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  customer User        @relation("CustomerReviews", fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, customerId])
+  @@index([storeId, rating])
+  @@index([productId, createdAt])
+  @@map("reviews")
+}
+
+// ============================================================================
+// OTP & Email Verification Tokens
+// ============================================================================
+
+model VerificationToken {
+  id          String              @id @default(uuid())
+  userId      String
+  channel     VerificationChannel
+  target      String
+  codeHash    String
+  attempts    Int                 @default(0)
+  expiresAt   DateTime
+  verifiedAt  DateTime?
+  createdByIp String?
+  createdAt   DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, channel])
+  @@index([expiresAt])
+  @@map("verification_tokens")
+}
+
+// ============================================================================
+// UPI & Payment Gateway Transactions
+// ============================================================================
+
+model PaymentTransaction {
+  id               String         @id @default(uuid())
+  orderId          String
+  gateway          PaymentGateway @default(OFFLINE)
+  method           PaymentMethod
+  amountCents      Int
+  currency         String         @default("USD")
+  status           PaymentStatus  @default(INITIATED)
+  upiVpa           String?
+  upiDeepLink      String?
+  gatewayOrderId   String?        @unique
+  gatewayPaymentId String?
+  idempotencyKey   String?        @unique
+  failureReason    String?
+  version          Int            @default(1)
+  createdById      String?
+  createdByIp      String?
+  updatedById      String?
+  updatedByIp      String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, status])
+  @@index([gateway, status])
+  @@map("payment_transactions")
+}
+
+// ============================================================================
+// Returns & Refunds, Promo Coupons & Wishlist
+// ============================================================================
+
+model ReturnRequest {
+  id                String       @id @default(uuid())
+  orderId           String
+  vendorOrderId     String       @unique
+  storeId           String
+  customerId        String
+  reason            ReturnReason
+  description       String?
+  refundAmountCents Int
+  status            ReturnStatus @default(REQUESTED)
+  resolutionNotes   String?
+  resolvedById      String?
+  resolvedAt        DateTime?
+  version           Int          @default(1)
+  createdById       String?
+  createdByIp       String?
+  updatedById       String?
+  updatedByIp       String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  vendorOrder VendorOrder @relation(fields: [vendorOrderId], references: [id], onDelete: Cascade)
+  store       VendorStore @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  customer    User        @relation("CustomerReturns", fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@index([storeId, status])
+  @@map("return_requests")
+}
+
+model Coupon {
+  id            String       @id @default(uuid())
+  code          String       @unique
+  description   String?
+  discountType  DiscountType @default(PERCENT)
+  discountValue Int
+  minOrderCents Int          @default(0)
+  maxUses       Int          @default(1000)
+  usedCount     Int          @default(0)
+  isActive      Boolean      @default(true)
+  storeId       String?
+  paymentMethod PaymentMethod?
+  offerType     String       @default("PROMO")
+  createdByRole String       @default("ADMIN")
+  expiresAt     DateTime?
+  version       Int          @default(1)
+  createdById   String?
+  createdByIp   String?
+  updatedById   String?
+  updatedByIp   String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([code, isActive])
+  @@map("coupons")
+}
+
+model WishlistItem {
+  id          String   @id @default(uuid())
+  customerId  String
+  productId   String
+  createdByIp String?
+  createdAt   DateTime @default(now())
+
+  customer User    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product  Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, productId])
+  @@index([customerId])
+  @@map("wishlist_items")
+}
+
+// ============================================================================
+// Courier Services & Tracked Shipments
+// ============================================================================
+
+model CourierService {
+  id                  String   @id @default(uuid())
+  name                String
+  code                String   @unique
+  baseRateCents       Int
+  estimatedDays       String   @default("1-3 business days")
+  trackingUrlTemplate String?
+  isActive            Boolean  @default(true)
+  version             Int      @default(1)
+  createdById         String?
+  createdByIp         String?
+  updatedById         String?
+  updatedByIp         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  shipments CourierShipment[]
+
+  @@index([isActive])
+  @@map("courier_services")
+}
+
+model CourierShipment {
+  id               String                @id @default(uuid())
+  orderId          String                @unique
+  courierServiceId String
+  trackingNumber   String                @unique
+  status           CourierShipmentStatus @default(LABEL_CREATED)
+  lastLocation     String?
+  notes            String?
+  shippedAt        DateTime?
+  deliveredAt      DateTime?
+  version          Int                   @default(1)
+  createdById      String?
+  createdByIp      String?
+  updatedById      String?
+  updatedByIp      String?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  courierService CourierService @relation(fields: [courierServiceId], references: [id], onDelete: Restrict)
+
+  @@index([courierServiceId, status])
+  @@map("courier_shipments")
+}
+
+// ============================================================================
+// Vendor Billing (Commissions & Subscriptions) & Delivery Partner Payroll
+// ============================================================================
+
+model VendorInvoice {
+  id                   String           @id @default(uuid())
+  storeId              String
+  periodLabel          String
+  subscriptionFeeCents Int
+  commissionFeeCents   Int
+  totalDueCents        Int
+  status               SettlementStatus @default(PENDING)
+  paymentRef           String?
+  paidAt               DateTime?
+  version              Int              @default(1)
+  createdById          String?
+  createdByIp          String?
+  updatedById          String?
+  updatedByIp          String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  store VendorStore @relation(fields: [storeId], references: [id], onDelete: Restrict)
+
+  @@index([storeId, status])
+  @@map("vendor_invoices")
+}
+
+model DeliveryPayout {
+  id                 String           @id @default(uuid())
+  partnerId          String
+  periodLabel        String
+  baseSalaryCents    Int
+  deliveriesCount    Int
+  deliveryBonusCents Int
+  totalPayoutCents   Int
+  status             SettlementStatus @default(PENDING)
+  payoutMethod       String           @default("BANK_TRANSFER")
+  payoutRef          String?
+  approvedById       String?
+  paidAt             DateTime?
+  version            Int              @default(1)
+  createdById        String?
+  createdByIp        String?
+  updatedById        String?
+  updatedByIp        String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  partner User @relation("PartnerPayouts", fields: [partnerId], references: [id], onDelete: Restrict)
+
+  @@index([partnerId, status])
+  @@map("delivery_payouts")
+}
+
+// ============================================================================
+// Admin-Managed Platform Configuration & Vendor Categories
+// ============================================================================
+
+model PlatformConfig {
+  id                        String   @id @default("default")
+  marketName                String   @default("LocalMarket Enterprise")
+  currency                  String   @default("USD")
+  merchantUpiVpa            String   @default("")
+  defaultCommissionBps      Int      @default(1000)
+  defaultMonthlyFeeCents    Int      @default(4900)
+  defaultBaseSalaryCents    Int      @default(40000)
+  defaultPerDeliveryCents   Int      @default(300)
+  defaultDeliveryRadiusKm   Float    @default(10)
+  perishableReturnHours     Int      @default(24)
+  nonPerishableReturnDays   Int      @default(7)
+  returnPolicySummary       String   @default("Perishable items eligible within configured hours; packaged goods within configured days.")
+  version                   Int      @default(1)
+  updatedById               String?
+  updatedByIp               String?
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  @@map("platform_configs")
+}
+
+model VendorCategory {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  isActive    Boolean  @default(true)
+  version     Int      @default(1)
+  createdById String?
+  createdByIp String?
+  updatedById String?
+  updatedByIp String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+  @@map("vendor_categories")
+}
+
+model ContentPage {
+  id          String   @id @default(uuid())
+  slug        String   @unique
+  title       String
+  body        String
+  isPublished Boolean  @default(true)
+  version     Int      @default(1)
+  createdById String?
+  createdByIp String?
+  updatedById String?
+  updatedByIp String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("content_pages")
+}
+
+// ============================================================================
+// Additional Enterprise Modules (Addresses, Wallet, Notifications, Banners,
+// Delivery Slots, Expiry Batches, Stock Movements, Order History, Substitutions,
+// and Customer Support Tickets)
+// ============================================================================
+
+model CustomerAddress {
+  id          String   @id @default(uuid())
+  userId      String
+  label       String
+  line        String
+  pincode     String?
+  latitude    Float?
+  longitude   Float?
+  isDefault   Boolean  @default(false)
+  createdByIp String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("customer_addresses")
+}
+
+model WalletTransaction {
+  id          String   @id @default(uuid())
+  userId      String
+  amountCents Int
+  kind        String
+  reference   String
+  createdById String?
+  createdByIp String?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("wallet_transactions")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  channel   String   @default("IN_APP")
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model Banner {
+  id        String   @id @default(uuid())
+  title     String
+  subtitle  String?
+  ctaText   String?
+  targetUrl String?
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+  @@map("banners")
+}
+
+model DeliverySlot {
+  id          String   @id @default(uuid())
+  storeId     String?
+  label       String
+  startTime   String
+  endTime     String
+  capacity    Int      @default(20)
+  bookedCount Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  store  VendorStore? @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([isActive])
+  @@map("delivery_slots")
+}
+
+model ProductBatch {
+  id         String   @id @default(uuid())
+  productId  String
+  batchCode  String
+  quantity   Int
+  bestBefore DateTime
+  createdAt  DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, bestBefore])
+  @@map("product_batches")
+}
+
+model StockMovement {
+  id        String   @id @default(uuid())
+  productId String
+  delta     Int
+  reason    String
+  orderId   String?
+  actorId   String?
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+  @@map("stock_movements")
+}
+
+model OrderStatusHistory {
+  id         String   @id @default(uuid())
+  orderId    String
+  fromStatus String?
+  toStatus   String
+  actorId    String?
+  note       String?
+  createdAt  DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+model SubstitutionRequest {
+  id                  String             @id @default(uuid())
+  orderId             String
+  originalProductName String
+  proposedProductName String
+  priceDiffCents      Int                @default(0)
+  status              SubstitutionStatus @default(PENDING)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, status])
+  @@map("substitution_requests")
+}
+
+model SupportTicket {
+  id           String       @id @default(uuid())
+  ticketNumber String       @unique
+  userId       String
+  orderId      String?
+  subject      String
+  category     String       @default("ORDER_ISSUE")
+  status       TicketStatus @default(OPEN)
+  assignedToId String?
+  ackDueAt     DateTime
+  resolveDueAt DateTime
+  createdByIp  String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  user     User            @relation("TicketCreator", fields: [userId], references: [id], onDelete: Cascade)
+  order    Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  messages TicketMessage[]
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("support_tickets")
+}
+
+model TicketMessage {
+  id        String   @id @default(uuid())
+  ticketId  String
+  senderId  String
+  message   String
+  createdAt DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_messages")
+}

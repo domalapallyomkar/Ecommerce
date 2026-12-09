@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+**/dist/
+.vercel/
+
+# Environment & local databases
+.env
+**/.env
+*.db
+*.db-journal
+apps/api/prisma/dev.db*
+
+# Uploaded runtime files
+apps/api/uploads/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
