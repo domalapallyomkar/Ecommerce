@@ -7,24 +7,48 @@ const prisma = new PrismaClient();
 async function main() {
   await prisma.$executeRawUnsafe('PRAGMA foreign_keys = ON;');
 
-  const existingAdmin = await prisma.user.findUnique({
+  const adminHash = await bcrypt.hash('Admin@123456', 10);
+  await prisma.user.upsert({
     where: { email: 'admin@localmarket.com' },
+    update: { emailVerified: true },
+    create: {
+      email: 'admin@localmarket.com',
+      fullName: 'Market Administrator',
+      passwordHash: adminHash,
+      role: UserRole.ADMIN,
+      status: UserStatus.ACTIVE,
+      emailVerified: true,
+      mustChangePassword: false,
+      department: 'Market Operations',
+    },
   });
 
-  if (!existingAdmin) {
-    const adminHash = await bcrypt.hash('Admin@123456', 10);
-    await prisma.user.create({
-      data: {
-        email: 'admin@localmarket.com',
-        fullName: 'Market Administrator',
-        passwordHash: adminHash,
-        role: UserRole.ADMIN,
-        status: UserStatus.ACTIVE,
-        mustChangePassword: false,
-        department: 'Market Operations',
-      },
-    });
-  }
+  const vendorHash = await bcrypt.hash('Vendor@123456', 10);
+  const vendorUser = await prisma.user.upsert({
+    where: { email: 'vendor@localmarket.com' },
+    update: { emailVerified: true },
+    create: {
+      email: 'vendor@localmarket.com',
+      fullName: 'Kaimo Demo Vendor',
+      passwordHash: vendorHash,
+      role: UserRole.VENDOR,
+      status: UserStatus.ACTIVE,
+      emailVerified: true,
+      mustChangePassword: false,
+      department: 'Merchant Partner',
+    },
+  });
+
+  await prisma.vendorStore.upsert({
+    where: { slug: 'kaimo-fresh-mart' },
+    update: {},
+    create: {
+      name: 'Kaimo Fresh Mart',
+      slug: 'kaimo-fresh-mart',
+      vendorCategory: 'Groceries & Tiffins',
+      ownerId: vendorUser.id,
+    },
+  });
 
   await prisma.platformConfig.upsert({
     where: { id: 'default' },

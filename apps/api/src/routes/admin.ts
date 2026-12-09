@@ -228,6 +228,8 @@ router.post('/users', async (req, res, next) => {
           passwordHash,
           role: data.role,
           status: UserStatus.ACTIVE,
+          emailVerified: Boolean(normalizedEmail),
+          phoneVerified: Boolean(normalizedPhone),
           mustChangePassword: data.mustChangePassword,
           department: data.department ?? null,
           createdById: req.user!.id,
